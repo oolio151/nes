@@ -1,3 +1,4 @@
+mod config;
 mod rom_prompt;
 use font8x8::{UnicodeFonts, BASIC_FONTS};
 use pixels::{Pixels, SurfaceTexture};
@@ -25,7 +26,13 @@ struct Notification {
     expires_at: Instant,
 }
 
+const SLOT_KEYS: [KeyCode; 10] = [
+    KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5,
+    KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10,
+];
+
 struct App {
+    shift_pressed: bool,
     window: Option<Arc<Window>>,
     pixels: Option<Pixels<'static>>,
     emu: Emulator,
@@ -53,11 +60,38 @@ impl App {
             last_frame: Instant::now(),
             frame_count: 0,
             fps_timer: Instant::now(),
+            shift_pressed: false,
             buttons: 0,
             notification: None,
             audio_buffer,
             max_audio_buffer: sample_rate as usize / 5,
             _stream: stream,
+        }
+    }
+
+    fn handle_slot(&mut self, slot: usize) {
+        use oolio151_nes::savestate;
+        if self.shift_pressed {
+            match savestate::load_file(&mut self.emu, slot) {
+                Ok(Some(())) => {
+                    self.audio_buffer.lock().unwrap().clear();
+                    self.last_frame = Instant::now();
+                    self.notify(format!("LOADED SLOT {slot}"));
+                }
+                Ok(None) => self.notify(format!("No save in slot {slot}")),
+                Err(error) => {
+                    eprintln!("Load failed: {error}");
+                    self.notify("LOAD FAILED");
+                }
+            }
+        } else {
+            match savestate::save_file(&self.emu, slot) {
+                Ok(()) => self.notify(format!("SAVED SLOT {slot}")),
+                Err(error) => {
+                    eprintln!("Save failed: {error}");
+                    self.notify("SAVE FAILED");
+                }
+            }
         }
     }
 
@@ -164,6 +198,10 @@ impl ApplicationHandler for App {
                 }
             }
 
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.shift_pressed = modifiers.state().shift_key();
+            }
+            WindowEvent::Focused(false) => self.shift_pressed = false,
             WindowEvent::KeyboardInput {
                 event: KeyEvent { physical_key: PhysicalKey::Code(code), state, repeat, .. },
                 ..
@@ -188,20 +226,9 @@ impl ApplicationHandler for App {
                         self.emu.reset();
                         self.notify("RESET");
                     }
-                    KeyCode::KeyT if pressed && !repeat => {
-                        match oolio151_nes::savestate::save_file(&self.emu) {
-                            Ok(()) => self.notify("STATE SAVED"),
-                            Err(error) => { eprintln!("Save failed: {error}"); self.notify("SAVE FAILED"); }
-                        }
-                    }
-                    KeyCode::KeyY if pressed && !repeat => {
-                        match oolio151_nes::savestate::load_file(&mut self.emu) {
-                            Ok(()) => {
-                                self.audio_buffer.lock().unwrap().clear();
-                                self.last_frame = Instant::now();
-                                self.notify("STATE LOADED");
-                            }
-                            Err(error) => { eprintln!("Load failed: {error}"); self.notify("LOAD FAILED"); }
+                    _ if pressed && !repeat => {
+                        if let Some(slot) = SLOT_KEYS.iter().position(|&key| key == code) {
+                            self.handle_slot(slot);
                         }
                     }
                     _ => {}
@@ -218,7 +245,6 @@ fn draw_notification(frame: &mut [u8], text: &str) {
     const PADDING: u32 = 3;
     const MARGIN: u32 = 4;
 
-    let text = text.to_ascii_uppercase();
     let text_width = text.chars().count() as u32 * GLYPH_WIDTH;
     let box_width = text_width + PADDING * 2;
     let box_height = GLYPH_HEIGHT + PADDING * 2;
@@ -258,6 +284,15 @@ fn put_pixel(frame: &mut [u8], x: u32, y: u32, color: [u8; 4]) {
 }
 
 fn main() {
+    let save_dir = match std::env::current_exe().and_then(|exe| {
+        config::save_location(exe.parent().expect("executable has no parent directory"))
+    }) {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("Unable to configure saves: {error}");
+            return;
+        }
+    };
     let rom_path = match rom_prompt::prompt_for_rom_path() {
         Ok(Some(path)) => path,
         Ok(None) => return,
@@ -266,7 +301,7 @@ fn main() {
             return;
         }
     };
-    let mut emu = Emulator::from_file(&rom_path).expect("failed to load ROM");
+    let mut emu = Emulator::from_file_with_save_dir(&rom_path, Some(&save_dir)).expect("failed to load ROM");
 
     let event_loop = EventLoop::new().unwrap();
     event_loop.set_control_flow(ControlFlow::Poll);

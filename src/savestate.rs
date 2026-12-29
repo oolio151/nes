@@ -271,10 +271,16 @@ pub fn restore(emu: &mut Emulator, state: &SaveState) -> Result<(), SaveError> {
     Ok(())
 }
 
-pub fn slot_path(emu: &Emulator) -> Result<PathBuf, SaveError> {
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+pub fn slot_path(emu: &Emulator, slot: usize) -> Result<PathBuf, SaveError> {
     let mut filename = emu.rom_filename.clone();
-    filename.push(".ss0");
+    if slot >= 10 {
+        return Err("Save slot must be between 0 and 9".into());
+    }
+    filename.push(format!(".ss{slot}"));
+    if let Some(dir) = &emu.save_dir {
+        return Ok(dir.join(filename));
+    }
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     Ok(executable.parent().ok_or("executable has no parent directory")?
         .join("savestates").join(filename))
 }
@@ -311,9 +317,9 @@ fn decode(emu: &Emulator, bytes: &[u8]) -> Result<SaveState, SaveError> {
     Ok(state)
 }
 
-pub fn save_file(emu: &Emulator) -> Result<(), SaveError> {
+pub fn save_file(emu: &Emulator, slot: usize) -> Result<(), SaveError> {
     let bytes = encode(emu)?;
-    let path = slot_path(emu)?;
+    let path = slot_path(emu, slot)?;
     let directory = path.parent().ok_or("savestate path has no parent")?;
     std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
@@ -323,12 +329,18 @@ pub fn save_file(emu: &Emulator) -> Result<(), SaveError> {
     Ok(())
 }
 
-pub fn load_file(emu: &mut Emulator) -> Result<(), SaveError> {
-    let file = std::fs::File::open(slot_path(emu)?).map_err(|e| e.to_string())?;
+/// Returns None only when the selected slot has no file.
+pub fn load_file(emu: &mut Emulator, slot: usize) -> Result<Option<()>, SaveError> {
+    let file = match std::fs::File::open(slot_path(emu, slot)?) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
     let mut bytes = Vec::new();
     file.take(MAX_FILE_SIZE + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     let state = decode(emu, &bytes)?;
-    restore(emu, &state)
+    restore(emu, &state)?;
+    Ok(Some(()))
 }
 
 fn validate(state: &SaveState) -> Result<(), SaveError> {

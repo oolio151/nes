@@ -1,4 +1,4 @@
-//! Raw PRG NVRAM saves stored beside the ROM as `<rom filename>.sav`.
+//! Raw PRG NVRAM saves stored as `<rom filename>.sav`.
 use std::{fs, io::{Read, Write}, path::{Path, PathBuf}};
 
 pub fn path_for_rom(rom: &Path) -> PathBuf {

@@ -13,14 +13,20 @@ These will be customizable later.
 - X - B
 - A - Select
 - S - Start
-- T - Save State
-- Y - Load State
+- F1–F10 - Save to slots 0–9 (F5 saves to `.ss4`)
+- Shift + F1–F10 - Load the corresponding slot
 
 ## Development
 This emulator is meant to emulate an NTSC-region NES. Check the latest release to see what mappers are supported.
 
 ## Saves
-Pretty lazy for now, but savestates (.ss0) and battery saves (.sav) are just saved to the same location as the rom file.
+On first launch the emulator creates `config.ini` beside the executable using the bundled default.
+
+```ini
+save_location=./saves/
+```
+
+Edit this file and restart to change where battery saves (`.sav`) and save states (`.ss0` through `.ss9`) are read and written. Relative paths start at the executable directory. The emulator creates missing folders. To keep existing saves, move `.sav` files from beside your ROMs and `.ss0` files from the old `savestates/` folder into the configured folder. ROMs with identical filenames share save files.
 
 ## Other info
 cpu tests are from [SingleStepTests/65x02](https://github.com/SingleStepTests/65x02)<br>
